@@ -28,13 +28,22 @@ internal class SurfaceButton : Button {
     internal string Hint="";
     readonly Font bold=new Font("Segoe UI",12,FontStyle.Bold),small=new Font("Segoe UI",9);
     internal SurfaceButton() {
-        FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0; BackColor=Color.Transparent;
-        SetStyle(ControlStyles.SupportsTransparentBackColor|ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer,true);
+        FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0;
+        SetStyle(ControlStyles.Opaque|ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
         Cursor=Cursors.Hand;
     }
     protected override void Dispose(bool disposing) { if(disposing) {bold.Dispose();small.Dispose();} base.Dispose(disposing); }
     protected override void OnPaint(PaintEventArgs e) {
-        var g=e.Graphics; g.SmoothingMode=SmoothingMode.AntiAlias;
+        var g=e.Graphics;
+        var dashboard=Parent as SteamDns;
+        if(dashboard!=null) {
+            var saved=g.Save();
+            try {
+                g.TranslateTransform(-Left,-Top);
+                dashboard.DrawBackdrop(g);
+            } finally { g.Restore(saved); }
+        } else { g.Clear(SystemColors.Control); }
+        g.SmoothingMode=SmoothingMode.AntiAlias;
         bool hover=Enabled && ClientRectangle.Contains(PointToClient(Cursor.Position));
         Color ink=Enabled ? Color.White : Color.FromArgb(179,211,213);
         if(Round) {
@@ -114,7 +123,10 @@ internal class SteamDns : Form {
         b.Text=text;b.SetBounds(x,y,w,h);Controls.Add(b);
     }
     protected override void OnPaintBackground(PaintEventArgs e) {
-        var g=e.Graphics; g.SmoothingMode=SmoothingMode.AntiAlias;
+        DrawBackdrop(e.Graphics);
+    }
+    internal void DrawBackdrop(Graphics g) {
+        g.SmoothingMode=SmoothingMode.AntiAlias;
         using(var b=new LinearGradientBrush(ClientRectangle,Color.FromArgb(91,166,169),Color.FromArgb(25,74,106),65f))
             g.FillRectangle(b,ClientRectangle);
         Art.Box(g,new RectangleF(20,80,300,315),25,Color.FromArgb(47,190,242,230));
