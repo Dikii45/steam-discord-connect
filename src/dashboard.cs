@@ -9,7 +9,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
+internal interface IBackdrop { void DrawBackdrop(Graphics g); }
 internal static class Art {
+    internal static void Gradient(Graphics g,Rectangle bounds) {
+        using(var brush=new LinearGradientBrush(bounds,Color.FromArgb(91,166,169),Color.FromArgb(25,74,106),65f))
+            g.FillRectangle(brush,bounds);
+    }
     internal static GraphicsPath Round(RectangleF r,float radius) {
         float d=radius*2;
         var p=new GraphicsPath();
@@ -39,7 +44,7 @@ internal class SurfaceButton : Button {
     protected override void Dispose(bool disposing) { if(disposing) {bold.Dispose();small.Dispose();} base.Dispose(disposing); }
     protected override void OnPaint(PaintEventArgs e) {
         var g=e.Graphics;
-        var dashboard=Parent as SteamDns;
+        var dashboard=Parent as IBackdrop;
         if(dashboard!=null) {
             var saved=g.Save();
             try {
@@ -81,7 +86,7 @@ internal class SurfaceButton : Button {
         if(Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-6,-6),ink,Color.Transparent);
     }
 }
-internal class SteamDns : Form {
+internal class SteamDns : Form, IBackdrop {
     readonly SurfaceButton power=new SurfaceButton {Round=true},manual=new SurfaceButton(),settings=new SurfaceButton();
     readonly SurfaceButton[] switches=new SurfaceButton[3];
     readonly Services[] values={Services.Steam,Services.Youtube,Services.Discord};
@@ -135,10 +140,9 @@ internal class SteamDns : Form {
     protected override void OnPaintBackground(PaintEventArgs e) {
         DrawBackdrop(e.Graphics);
     }
-    internal void DrawBackdrop(Graphics g) {
+    public void DrawBackdrop(Graphics g) {
         g.SmoothingMode=SmoothingMode.AntiAlias;
-        using(var b=new LinearGradientBrush(ClientRectangle,Color.FromArgb(91,166,169),Color.FromArgb(25,74,106),65f))
-            g.FillRectangle(b,ClientRectangle);
+        Art.Gradient(g,ClientRectangle);
         Art.Box(g,new RectangleF(20,80,300,315),25,Color.FromArgb(47,190,242,230));
         Art.Box(g,new RectangleF(332,80,308,315),25,Color.FromArgb(70,22,81,98));
         using(var p=new Pen(Color.FromArgb(35,218,255,243),1)) {

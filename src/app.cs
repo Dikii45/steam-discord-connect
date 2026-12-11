@@ -9,23 +9,31 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-class RulePanel : Panel {
+class RulePanel : Panel, IBackdrop {
     Label status = new Label { Left=18, Top=61, AutoSize=true };
-    Button toggle = new Button { Left=393, Top=25, Width=146, Height=38 };
+    SurfaceButton toggle = new SurfaceButton { Left=432, Top=25, Width=146, Height=40 };
     string next = "read";
     public bool Busy { get { return !toggle.Enabled; } }
     readonly string resource;
     readonly bool isDiscord;
     public RulePanel(string title, string detail, string script, int top) {
-        resource=script; isDiscord=title=="Discord"; Text=title; SetBounds(22,top,560,91);
-        BackColor=Color.FromArgb(40,38,44);
-        Controls.Add(new Label { Text=title, Left=18, Top=8, Font=new Font("Segoe UI",13,FontStyle.Bold), AutoSize=true });
-        Controls.Add(new Label { Text=detail, Left=18, Top=37, ForeColor=Color.Silver, AutoSize=true });
-        toggle.FlatStyle=FlatStyle.Flat; toggle.FlatAppearance.BorderColor=Color.FromArgb(102,88,95);
-        toggle.BackColor=Color.FromArgb(56,49,55);
+        resource=script; isDiscord=title=="Discord"; Text=title; SetBounds(22,top,600,91);
+        DoubleBuffered=true;status.BackColor=Color.Transparent;
+        Controls.Add(new Label { Text=title, Left=18, Top=8, BackColor=Color.Transparent,Font=new Font("Segoe UI",13,FontStyle.Bold), AutoSize=true });
+        Controls.Add(new Label { Text=detail, Left=18, Top=37, BackColor=Color.Transparent,ForeColor=Color.FromArgb(225,245,244), AutoSize=true });
         Controls.Add(status); Controls.Add(toggle);
         toggle.Enabled=false;
         toggle.Click+=async delegate {await UpdateRule(next);};
+    }
+    protected override void OnPaintBackground(PaintEventArgs e) { DrawBackdrop(e.Graphics); }
+    public void DrawBackdrop(Graphics g) {
+        var parent=Parent as IBackdrop;
+        if(parent!=null) {
+            var saved=g.Save();
+            try {g.TranslateTransform(-Left,-Top);parent.DrawBackdrop(g);} finally {g.Restore(saved);}
+        } else {g.Clear(Color.Teal);}
+        g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        Art.Box(g,ClientRectangle,17,Color.FromArgb(120,16,69,86));
     }
     public async Task UpdateRule(string mode) {
         toggle.Enabled=false; toggle.Text="Подожди…"; status.Text="Проверяю правило…";
@@ -34,7 +42,7 @@ class RulePanel : Panel {
             bool on = result == "ON";
             if (!on && result != "OFF") throw new Exception(result);
             next = on ? "off" : "on";
-            status.ForeColor=on ? Color.FromArgb(156,226,189) : Color.Silver;
+            status.ForeColor=on ? Color.FromArgb(173,255,206) : Color.FromArgb(218,230,233);
             status.Text = on ? "Правило включено" : "Правило выключено";
             toggle.Text = on ? "Выключить" : "Включить";
         } catch(Exception ex) {
@@ -57,7 +65,9 @@ class RulePanel : Panel {
         }
     }
 }
-class ServicesWindow : Form {
+class ServicesWindow : Form, IBackdrop {
+    public void DrawBackdrop(Graphics g) { Art.Gradient(g,ClientRectangle); }
+    protected override void OnPaintBackground(PaintEventArgs e) {DrawBackdrop(e.Graphics);}
     static readonly HttpClient client = new HttpClient { Timeout=TimeSpan.FromSeconds(12) };
     static async Task<string> CheckPage(string name, string url) {
         try {
@@ -68,23 +78,22 @@ class ServicesWindow : Form {
           catch (HttpRequestException) { return name + " — ошибка соединения"; }
     }
     internal ServicesWindow() {
-        Text="DNS и доступ к сервисам"; ClientSize=new Size(604,550); AutoScroll=true;
-        Font=new Font("Segoe UI",10); StartPosition=FormStartPosition.CenterScreen;
-        BackColor=Color.FromArgb(24,22,27); ForeColor=Color.WhiteSmoke;
-        Controls.Add(new Panel { Left=0,Top=0,Width=604,Height=4,BackColor=Color.FromArgb(239,76,91) });
-        Controls.Add(new Label { Text=Text, Left=20,Top=17,AutoSize=true,Font=new Font("Segoe UI",19,FontStyle.Bold) });
+        Text="DNS и доступ к сервисам"; ClientSize=new Size(644,438); AutoScroll=true;
+        Font=new Font("Segoe UI",10); StartPosition=FormStartPosition.CenterParent;
+        DoubleBuffered=true; BackColor=Color.FromArgb(36,101,121); ForeColor=Color.White;
+        Controls.Add(new Label { Text=Text, Left=22,Top=15,BackColor=Color.Transparent,AutoSize=true,Font=new Font("Segoe UI",20,FontStyle.Bold) });
         FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
         var store=new RulePanel("Магазин Steam", "store.steampowered.com  →  8.8.8.8", "rule.ps1", 66);
         var community=new RulePanel("Сообщество и торговая площадка", "steamcommunity.com  →  118.68.80.196", "community.ps1", 167);
         var discord=new RulePanel("Discord","Сайт, шлюз и медиа  →  8.8.8.8","rule.ps1",268);
         Controls.Add(discord);
         Controls.Add(store); Controls.Add(community);
-        var check=new Button { Text="Проверить", Left=22, Top=377, Width=160, Height=40, Enabled=false, FlatStyle=FlatStyle.Flat, BackColor=Color.FromArgb(167,42,59), ForeColor=Color.White };
-        check.FlatAppearance.BorderSize=0;
-        var results=new Label { Left=22, Top=429, Width=560, Height=112,ForeColor=Color.Gainsboro };
+        var check=new SurfaceButton { Text="Проверить доступ", Left=22, Top=377, Width=180, Height=40, Enabled=false };
+        var results=new Label { Left=32, Top=428, Width=580, Height=90,BackColor=Color.Transparent,ForeColor=Color.White,Visible=false };
         Controls.Add(check); Controls.Add(results);
         Shown+=async delegate { await Task.WhenAll(store.UpdateRule("read"),community.UpdateRule("read"),discord.UpdateRule("read")); check.Enabled=true; };
         check.Click+=async delegate {
+            ClientSize=new Size(644,526);results.Visible=true;
             if (store.Busy || community.Busy || discord.Busy) { results.Text="Дождись завершения переключения."; return; }
             check.Enabled=false; store.Enabled=false; community.Enabled=false; discord.Enabled=false;
             results.Text="Проверяю соединение…";
