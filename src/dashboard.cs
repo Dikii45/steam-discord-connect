@@ -3,6 +3,8 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
+using System.Net.Http;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -26,6 +28,8 @@ internal static class Art {
 internal class SurfaceButton : Button {
     internal bool Round,Switch,Checked;
     internal string Hint="";
+    internal string ServerStatus="";
+    internal bool? Reachable;
     readonly Font bold=new Font("Segoe UI",12,FontStyle.Bold),small=new Font("Segoe UI",9);
     internal SurfaceButton() {
         FlatStyle=FlatStyle.Flat; FlatAppearance.BorderSize=0;
@@ -62,7 +66,12 @@ internal class SurfaceButton : Button {
             Art.Words(g,Hint,small,ink,new Rectangle(0,108,Width,21),true);
         } else {
             Art.Box(g,new RectangleF(1,1,Width-2,Height-2),12,Color.FromArgb(hover?110:80,9,67,85));
-            Art.Words(g,Text,Switch?bold:Font,ink,new Rectangle(Switch?18:0,0,Width-(Switch?75:0),Height),!Switch);
+            bool hasResult=Switch && ServerStatus.Length>0;
+            Art.Words(g,Text,Switch?bold:Font,ink,new Rectangle(Switch?18:0,0,Width-(Switch?75:0),hasResult?27:Height),!Switch);
+            if(hasResult) {
+                var color=Reachable==true?Color.FromArgb(173,255,206):Reachable==false?Color.FromArgb(255,211,169):ink;
+                Art.Words(g,ServerStatus,small,color,new Rectangle(18,25,Width-85,20));
+            }
             if(Switch) {
                 Art.Box(g,new RectangleF(Width-64,Height/2-12,46,24),12,Checked?Color.FromArgb(146,224,208):Color.FromArgb(64,103,119));
                 using(var b=new SolidBrush(Checked?Color.FromArgb(19,83,90):Color.WhiteSmoke))
@@ -79,6 +88,7 @@ internal class SteamDns : Form {
     readonly Label state=new Label(), activeProfile=new Label();
     bool busy,external,running,ready;
     CancellationTokenSource scan;
+    CancellationTokenSource verification;
     static Color white=Color.FromArgb(241,255,253);
     SteamDns() {
         Text="Flowseal · Подключение"; Font=new Font("Segoe UI",10); ClientSize=new Size(670,444);
@@ -108,7 +118,7 @@ internal class SteamDns : Form {
             var s=await Task.Run(()=>RulePanel.RunRule("flowseal.ps1","read"));
             external=s!="MISSING"; running=external ? s=="ON" : FlowPackage.Control("read")=="ON"; ready=true;
         });};
-        FormClosing+=delegate(object sender,FormClosingEventArgs e) {if(busy && e.CloseReason==CloseReason.UserClosing) {if(scan!=null) scan.Cancel(); e.Cancel=true;}};
+        FormClosing+=delegate(object sender,FormClosingEventArgs e) {if(busy && e.CloseReason==CloseReason.UserClosing) {if(scan!=null) scan.Cancel(); e.Cancel=true;} else ClearChecks();};
         PaintState();
     }
     void SetupLabel(Label l,int x,int y,int w,int h) {
@@ -146,20 +156,64 @@ internal class SteamDns : Form {
             b.AccessibleName=b.Text+" · "+(b.Checked?"выбран":"выключен");b.Invalidate();
         }
         power.Text=scan!=null?"Отменить":running?"Выключить":"Включить";
-        power.Hint=scan!=null?"Идёт подбор":external?"Служба":running?"Подключено":"Автоподбор ALT";
+        power.Hint=scan!=null?"Идёт подбор":external?"Служба":running?"Профиль активен":"Автоподбор ALT";
         power.Enabled=scan!=null || (ready&&!busy&&(running||external||scope!=Services.None));power.Invalidate();
         manual.Enabled=ready&&!external&&!busy&&scope!=Services.None;settings.Enabled=!busy;
         if(!busy) {
-            state.Text=external?"Внешняя служба zapret":running?"Подключено":scope==Services.None?"Выбери сервис справа":"Готово к подключению";
+            state.Text=external?"Внешняя служба zapret":running?"Профиль запущен":scope==Services.None?"Выбери сервис справа":"Готово к подключению";
             activeProfile.Text=external ? "Сервисы задаёт профиль службы" : Path.GetFileNameWithoutExtension(FlowPackage.Selected);
         }
     }
+    void ClearChecks() {
+        if(verification!=null) { verification.Cancel(); verification=null; }
+        foreach(var b in switches) { b.ServerStatus=""; b.Reachable=null; b.AccessibleDescription=""; b.Invalidate(); }
+    }
+    // Return null only after the expected HTTPS endpoint responds successfully.
+    internal static async Task<string> Probe(HttpClient client,string url,CancellationToken token) {
+        try {
+            using(var response=await client.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,token).ConfigureAwait(false)) {
+                int code=(int)response.StatusCode;
+                int expected=url.EndsWith("/generate_204")?204:200;
+                return code==expected?null:"HTTP "+code;
+            }
+        } catch(OperationCanceledException) { token.ThrowIfCancellationRequested(); return "Время истекло"; }
+          catch(HttpRequestException) { return "Ошибка соединения"; }
+    }
+    async Task VerifyRow(HttpClient client,int i,CancellationToken token) {
+        var urls=Scope.Targets(values[i]).ToList();
+        if(values[i]==Services.Steam) urls.Add("https://steamcommunity.com/market/");
+        var checks=await Task.WhenAll(urls.Select(url=>Probe(client,url,token)));
+        token.ThrowIfCancellationRequested();
+        int failure=Array.FindIndex(checks,result=>result!=null);
+        var b=switches[i]; b.Reachable=failure<0;
+        string label=values[i]!=Services.Steam?"":failure==0?"Магазин · ":"Площадка · ";
+        b.ServerStatus=failure<0?"✓ Сервер отвечает":"× "+label+checks[failure];
+        b.AccessibleDescription=b.ServerStatus; b.Invalidate();
+    }
+    async Task VerifyConnection() {
+        if(!running || IsDisposed) return;
+        using(var source=new CancellationTokenSource())
+        using(var client=new HttpClient(new HttpClientHandler { AllowAutoRedirect=false,UseCookies=false }) {Timeout=TimeSpan.FromSeconds(10)}) {
+            verification=source;
+            var selected=external?Services.All:Scope.Selected;
+            var rows=Enumerable.Range(0,values.Length).Where(i=>selected.HasFlag(values[i])).ToArray();
+            foreach(int i in rows) {switches[i].ServerStatus="Проверяю…";switches[i].Invalidate();}
+            state.Text="Проверяю доступ к серверам…";
+            try {
+                await Task.WhenAll(rows.Select(i=>VerifyRow(client,i,source.Token)));
+                if(!source.IsCancellationRequested)
+                    state.Text="Сервисы доступны · "+rows.Count(i=>switches[i].Reachable==true)+" из "+rows.Length;
+            } catch(OperationCanceledException) {}
+            finally {if(verification==source) verification=null;}
+        }
+    }
     async Task Execute(Func<Task> work) {
-        if(busy)return;busy=true;PaintState();
+        if(busy)return;busy=true;ClearChecks();PaintState();
         try { await work(); }
         catch(OperationCanceledException) {}
         catch(Exception ex) {MessageBox.Show(this,ex.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Information);}
         finally {if(ready&&!external) running=FlowPackage.Control("read")=="ON";busy=false;PaintState();}
+        if(ready) await VerifyConnection();
     }
     async Task Activate(bool choose) {
         if(external) { running=(await Task.Run(()=>RulePanel.RunRule("flowseal.ps1",running?"off":"on")))=="ON";return; }
