@@ -22,9 +22,14 @@ internal static class FlowPackage {
     static readonly string engine = Path.Combine(root,"bin","winws2.exe");
     const string Key = @"HKEY_CURRENT_USER\Software\SteamDiscordConnect";
     internal static bool Installed { get { return File.Exists(engine); } }
-    internal static string Selected { get { return Registry.GetValue(Key,"Profile","") as string ?? ""; } }
+    internal static string Selected {
+        get {
+            var stored=Registry.GetValue(Key,"Profile","") as string;
+            return ProfileName(stored) ? stored : "";
+        }
+    }
     static bool ProfileName(string name) {
-        return Regex.IsMatch(name,@"^general(?: \([A-Za-z0-9 -]+\))?\.bat\z",RegexOptions.IgnoreCase);
+        return !string.IsNullOrEmpty(name) && Regex.IsMatch(name,@"^general(?: \(ALT(?:[2-9]|1[0-4])?\))?\.bat\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     }
     internal static string[] Profiles(string directory) {
         return Directory.GetFiles(directory,"general*.bat").Select(Path.GetFileName).Where(ProfileName)
@@ -127,6 +132,7 @@ internal static class FlowPackage {
         }
         if(mode!="on") return "OFF";
         var name=Selected;
+        if(name.Length==0) {name="general.bat"; Registry.SetValue(Key,"Profile",name);}
         if(!ProfileName(name) || !File.Exists(Path.Combine(root,name))) throw new IOException("Сначала выбери профиль.");
         var start=new ProcessStartInfo(engine,Scope.Arguments(root,name,Scope.Selected)) {
             WorkingDirectory=Path.GetDirectoryName(engine),UseShellExecute=false,CreateNoWindow=true
