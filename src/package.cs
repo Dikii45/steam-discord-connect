@@ -72,6 +72,10 @@ internal static class FlowPackage {
         }
         return null;
     }
+    internal static void Restore(string previous,bool running) {
+        Control("off"); Registry.SetValue(Key,"Profile",previous);
+        if(running) Control("on");
+    }
     static async Task<bool> Answers(HttpClient http,string url,CancellationToken cancel) {
         try {
             using(var response=await http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,cancel))
@@ -80,6 +84,8 @@ internal static class FlowPackage {
           catch(TaskCanceledException) { cancel.ThrowIfCancellationRequested(); return false; }
     }
     internal static async Task SelectAuto(Action<string> progress,CancellationToken cancel) {
+        var targets=Scope.Targets(Scope.Selected);
+        if(targets.Length==0) throw new IOException("Выбери хотя бы один сервис.");
         string previous=Selected, winner=null;
         bool running=Control("read")=="ON";
         int best=0; long shortest=long.MaxValue;
@@ -94,8 +100,7 @@ internal static class FlowPackage {
                 try { await Task.Run(()=>Control("on")); } catch(IOException) {continue;}
                 using(var http=new HttpClient {Timeout=TimeSpan.FromSeconds(5)}) {
                     var clock=Stopwatch.StartNew();
-                    var replies=await Task.WhenAll(Answers(http,"https://discord.com/api/v10/gateway",cancel),
-                        Answers(http,"https://www.youtube.com/generate_204",cancel));
+                    var replies=await Task.WhenAll(targets.Select(url=>Answers(http,url,cancel)));
                     int score=replies.Count(x=>x);
                     if(Control("read")=="ON" && score>0 && (score>best || (score==best && clock.ElapsedMilliseconds<shortest))) {
                         winner=name; best=score; shortest=clock.ElapsedMilliseconds;
@@ -103,7 +108,7 @@ internal static class FlowPackage {
                 }
             }
             cancel.ThrowIfCancellationRequested();
-            if(winner==null) throw new IOException("Ни один профиль не прошёл проверку Discord или YouTube.");
+            if(winner==null) throw new IOException("Ни один профиль не прошёл проверку выбранных сервисов.");
             await Task.Run(()=>Control("off")); Registry.SetValue(Key,"Profile",winner);
             await Task.Run(()=>Control("on"));
         } catch {
@@ -123,12 +128,12 @@ internal static class FlowPackage {
         if(mode!="on") return "OFF";
         var name=Selected;
         if(!ProfileName(name) || !File.Exists(Path.Combine(root,name))) throw new IOException("Сначала выбери профиль.");
-        var cmd=Path.Combine(Environment.SystemDirectory,"cmd.exe");
-        using(Process.Start(new ProcessStartInfo(cmd,"/d /c \"\""+Path.Combine(root,name)+"\"\"") {WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true})) {}
-        for(int i=0;i<24;i++) {
-            Thread.Sleep(250);
-            using(var p=FindEngine()) { if(p!=null) return "ON"; }
+        var start=new ProcessStartInfo(engine,Scope.Arguments(root,name,Scope.Selected)) {
+            WorkingDirectory=Path.GetDirectoryName(engine),UseShellExecute=false,CreateNoWindow=true
+        };
+        using(var p=Process.Start(start)) {
+            if(!p.WaitForExit(700)) return "ON";
+            throw new IOException("Движок Flowseal завершился при запуске. Код "+p.ExitCode);
         }
-        throw new IOException("Профиль не запустился. Проверь, не запущена ли другая копия zapret.");
     }
 }

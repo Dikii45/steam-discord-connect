@@ -16,10 +16,6 @@ class RulePanel : Panel {
     public bool Busy { get { return !toggle.Enabled; } }
     readonly string resource;
     readonly bool isDiscord;
-    readonly Button profiles = new Button { Text="Выбрать ALT…",Left=18,Top=96,Width=151,Height=34,Enabled=false,FlatStyle=FlatStyle.Flat };
-    readonly Button auto = new Button { Text="Авто",Left=180,Top=96,Width=132,Height=34,Enabled=false,FlatStyle=FlatStyle.Flat };
-    System.Threading.CancellationTokenSource scan;
-    bool managed;
     public RulePanel(string title, string detail, string script, int top) {
         resource=script; isDiscord=title=="Discord"; Text=title; SetBounds(22,top,560,91);
         BackColor=Color.FromArgb(40,38,44);
@@ -28,72 +24,25 @@ class RulePanel : Panel {
         toggle.FlatStyle=FlatStyle.Flat; toggle.FlatAppearance.BorderColor=Color.FromArgb(102,88,95);
         toggle.BackColor=Color.FromArgb(56,49,55);
         Controls.Add(status); Controls.Add(toggle);
-        if (script=="flowseal.ps1") {
-            Height=145; toggle.Top=18; Controls.Add(profiles); Controls.Add(auto);
-            auto.Click+=async delegate {
-                if(scan!=null) { scan.Cancel(); return; }
-                scan=new System.Threading.CancellationTokenSource();
-                auto.Text="Отменить"; profiles.Enabled=false; toggle.Enabled=false;
-                try { await FlowPackage.SelectAuto(s=>status.Text=s,scan.Token); }
-                catch(OperationCanceledException) {}
-                catch(Exception ex) { MessageBox.Show(ex.Message,Text); }
-                finally { scan.Dispose(); scan=null; auto.Text="Авто"; }
-                await UpdateRule("read");
-            };
-            profiles.Click+=async delegate {
-                try { FlowPackage.Choose(this); } catch(Exception ex) { MessageBox.Show(ex.Message,Text); }
-                await UpdateRule("read");
-            };
-        }
         toggle.Enabled=false;
-        toggle.Click += async delegate {
-            if (next=="setup") {
-                if(MessageBox.Show(this,"Скачать Flowseal "+FlowPackage.Version+" (около 1,8 МБ) из github.com/Flowseal/zapret-discord-youtube и установить в Program Files? После установки ты сможешь выбрать профиль. При включении профиль запустит сетевой фильтр WinDivert.","Установка Flowseal",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
-                toggle.Enabled=false; status.Text="Скачиваю и проверяю архив…";
-                try { await Task.Run(()=>FlowPackage.Install()); FlowPackage.Choose(this); }
-                catch(Exception ex) { MessageBox.Show(ex.Message,Text); }
-                await UpdateRule("read");
-                return;
-            }
-            if(managed && next=="on" && FlowPackage.Selected.Length==0) {
-                try { if(!FlowPackage.Choose(this)) return; } catch(Exception ex) { MessageBox.Show(ex.Message,Text); return; }
-            }
-            await UpdateRule(next);
-        };
+        toggle.Click+=async delegate {await UpdateRule(next);};
     }
     public async Task UpdateRule(string mode) {
-        toggle.Enabled=false; profiles.Enabled=false; toggle.Text="Подожди…"; status.Text="Проверяю правило…";
+        toggle.Enabled=false; toggle.Text="Подожди…"; status.Text="Проверяю правило…";
         try {
-            string result = await Task.Run(() => RunRule(resource=="flowseal.ps1" ? "read" : mode));
-            managed=resource=="flowseal.ps1" && result=="MISSING" && FlowPackage.Installed;
-            auto.Enabled=false;
-            if(managed) result=await Task.Run(()=>FlowPackage.Control(mode));
-            else if(resource=="flowseal.ps1" && mode!="read" && result!="MISSING") result=await Task.Run(()=>RunRule(mode));
-            if (result=="MISSING") {
-                next="setup"; status.Text="Flowseal не настроен"; toggle.Text="Установить…"; return;
-            }
-            if (result=="PENDING") {
-                next="read"; status.Text="Служба меняет состояние"; toggle.Text="Обновить"; return;
-            }
+            string result=await Task.Run(()=>RunRule(resource,mode,isDiscord));
             bool on = result == "ON";
             if (!on && result != "OFF") throw new Exception(result);
             next = on ? "off" : "on";
             status.ForeColor=on ? Color.FromArgb(156,226,189) : Color.Silver;
             status.Text = on ? "Правило включено" : "Правило выключено";
-            if (resource=="flowseal.ps1") status.Text=on ? "Служба запущена" : "Служба остановлена";
-            if(managed) {
-                var profile=Path.GetFileNameWithoutExtension(FlowPackage.Selected);
-                status.Text=(on ? "Включён" : "Выключен")+" · "+(profile.Length>0 ? profile : "Профиль не выбран");
-                profiles.Enabled=!on;
-                auto.Enabled=true;
-            }
             toggle.Text = on ? "Выключить" : "Включить";
         } catch(Exception ex) {
             next="read"; status.Text="Не удалось проверить правило.";
             toggle.Text="Проверить снова"; MessageBox.Show(ex.Message, Text);
         } finally { toggle.Enabled=true; }
     }
-    string RunRule(string mode) {
+    internal static string RunRule(string resource,string mode,bool isDiscord=false) {
         string script;
         using(var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)))
             script = (isDiscord ? "$service='Discord'\n" : "") + "$mode='" + mode + "'\n" + reader.ReadToEnd();
@@ -148,29 +97,5 @@ class ServicesWindow : Form {
                 results.Text=string.Join(Environment.NewLine,await pages);
             } finally { store.Enabled=true; community.Enabled=true; discord.Enabled=true; check.Enabled=true; }
         };
-    }
-}
-class SteamDns : Form {
-    SteamDns() {
-        Text="Управление подключением"; ClientSize=new Size(604,292);
-        Font=new Font("Segoe UI",10); StartPosition=FormStartPosition.CenterScreen;
-        FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
-        BackColor=Color.FromArgb(24,22,27); ForeColor=Color.WhiteSmoke;
-        Controls.Add(new Panel {Width=604,Height=4,BackColor=Color.FromArgb(239,76,91)});
-        Controls.Add(new Label {Text="Подключение",Left=20,Top=16,AutoSize=true,Font=new Font("Segoe UI",19,FontStyle.Bold)});
-        var flow=new RulePanel("Профиль Flowseal","Автопроверка Discord и YouTube","flowseal.ps1",64);
-        var services=new Button {Text="Discord и Steam · DNS и доступ к сервисам",Left=22,Top=230,Width=560,Height=40,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(86,42,55)};
-        Controls.Add(flow); Controls.Add(services);
-        services.Click+=delegate { using(var f=new ServicesWindow()) f.ShowDialog(this); };
-        Shown+=async delegate { await flow.UpdateRule("read"); };
-        FormClosing+=delegate(object sender,FormClosingEventArgs e){ if(flow.Busy && e.CloseReason==CloseReason.UserClosing) e.Cancel=true; };
-    }
-    [STAThread] static void Main() {
-        bool first;
-        using(var mutex=new System.Threading.Mutex(true,@"Local\SteamDiscordConnectUI",out first)) {
-            if(!first) { MessageBox.Show("Приложение уже открыто."); return; }
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            Application.EnableVisualStyles(); Application.Run(new SteamDns());
-        }
     }
 }
