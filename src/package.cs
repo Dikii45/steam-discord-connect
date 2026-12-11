@@ -8,6 +8,8 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
+using System.Net.Http;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 internal static class FlowPackage {
@@ -69,6 +71,46 @@ internal static class FlowPackage {
             p.Dispose();
         }
         return null;
+    }
+    static async Task<bool> Answers(HttpClient http,string url,CancellationToken cancel) {
+        try {
+            using(var response=await http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,cancel))
+                return response.IsSuccessStatusCode;
+        } catch(HttpRequestException) { return false; }
+          catch(TaskCanceledException) { cancel.ThrowIfCancellationRequested(); return false; }
+    }
+    internal static async Task SelectAuto(Action<string> progress,CancellationToken cancel) {
+        string previous=Selected, winner=null;
+        bool running=Control("read")=="ON";
+        int best=0; long shortest=long.MaxValue;
+        var names=Profiles(root);
+        try {
+            for(int i=0;i<names.Length;i++) {
+                cancel.ThrowIfCancellationRequested();
+                var name=names[i];
+                progress((i+1)+"/"+names.Length+" · "+Path.GetFileNameWithoutExtension(name));
+                await Task.Run(()=>Control("off"));
+                Registry.SetValue(Key,"Profile",name);
+                try { await Task.Run(()=>Control("on")); } catch(IOException) {continue;}
+                using(var http=new HttpClient {Timeout=TimeSpan.FromSeconds(5)}) {
+                    var clock=Stopwatch.StartNew();
+                    var replies=await Task.WhenAll(Answers(http,"https://discord.com/api/v10/gateway",cancel),
+                        Answers(http,"https://www.youtube.com/generate_204",cancel));
+                    int score=replies.Count(x=>x);
+                    if(Control("read")=="ON" && score>0 && (score>best || (score==best && clock.ElapsedMilliseconds<shortest))) {
+                        winner=name; best=score; shortest=clock.ElapsedMilliseconds;
+                    }
+                }
+            }
+            cancel.ThrowIfCancellationRequested();
+            if(winner==null) throw new IOException("Ни один профиль не прошёл проверку Discord или YouTube.");
+            await Task.Run(()=>Control("off")); Registry.SetValue(Key,"Profile",winner);
+            await Task.Run(()=>Control("on"));
+        } catch {
+            Control("off"); Registry.SetValue(Key,"Profile",previous);
+            if(running) Control("on");
+            throw;
+        }
     }
     internal static string Control(string mode) {
         using(var proc=FindEngine()) {

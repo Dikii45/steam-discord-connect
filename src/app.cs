@@ -16,7 +16,9 @@ class RulePanel : Panel {
     public bool Busy { get { return !toggle.Enabled; } }
     readonly string resource;
     readonly bool isDiscord;
-    readonly Button profiles = new Button { Text="Профиль…",Left=393,Top=56,Width=146,Height=28,Visible=false,FlatStyle=FlatStyle.Flat };
+    readonly Button profiles = new Button { Text="Выбрать ALT…",Left=18,Top=96,Width=151,Height=34,Enabled=false,FlatStyle=FlatStyle.Flat };
+    readonly Button auto = new Button { Text="Авто",Left=180,Top=96,Width=132,Height=34,Enabled=false,FlatStyle=FlatStyle.Flat };
+    System.Threading.CancellationTokenSource scan;
     bool managed;
     public RulePanel(string title, string detail, string script, int top) {
         resource=script; isDiscord=title=="Discord"; Text=title; SetBounds(22,top,560,91);
@@ -27,7 +29,17 @@ class RulePanel : Panel {
         toggle.BackColor=Color.FromArgb(56,49,55);
         Controls.Add(status); Controls.Add(toggle);
         if (script=="flowseal.ps1") {
-            toggle.Top=12; Controls.Add(profiles);
+            Height=145; toggle.Top=18; Controls.Add(profiles); Controls.Add(auto);
+            auto.Click+=async delegate {
+                if(scan!=null) { scan.Cancel(); return; }
+                scan=new System.Threading.CancellationTokenSource();
+                auto.Text="Отменить"; profiles.Enabled=false; toggle.Enabled=false;
+                try { await FlowPackage.SelectAuto(s=>status.Text=s,scan.Token); }
+                catch(OperationCanceledException) {}
+                catch(Exception ex) { MessageBox.Show(ex.Message,Text); }
+                finally { scan.Dispose(); scan=null; auto.Text="Авто"; }
+                await UpdateRule("read");
+            };
             profiles.Click+=async delegate {
                 try { FlowPackage.Choose(this); } catch(Exception ex) { MessageBox.Show(ex.Message,Text); }
                 await UpdateRule("read");
@@ -54,7 +66,7 @@ class RulePanel : Panel {
         try {
             string result = await Task.Run(() => RunRule(resource=="flowseal.ps1" ? "read" : mode));
             managed=resource=="flowseal.ps1" && result=="MISSING" && FlowPackage.Installed;
-            profiles.Visible=managed;
+            auto.Enabled=false;
             if(managed) result=await Task.Run(()=>FlowPackage.Control(mode));
             else if(resource=="flowseal.ps1" && mode!="read" && result!="MISSING") result=await Task.Run(()=>RunRule(mode));
             if (result=="MISSING") {
@@ -73,6 +85,7 @@ class RulePanel : Panel {
                 var profile=Path.GetFileNameWithoutExtension(FlowPackage.Selected);
                 status.Text=(on ? "Включён" : "Выключен")+" · "+(profile.Length>0 ? profile : "Профиль не выбран");
                 profiles.Enabled=!on;
+                auto.Enabled=true;
             }
             toggle.Text = on ? "Выключить" : "Включить";
         } catch(Exception ex) {
@@ -95,7 +108,7 @@ class RulePanel : Panel {
         }
     }
 }
-class SteamDns : Form {
+class ServicesWindow : Form {
     static readonly HttpClient client = new HttpClient { Timeout=TimeSpan.FromSeconds(12) };
     static async Task<string> CheckPage(string name, string url) {
         try {
@@ -105,38 +118,59 @@ class SteamDns : Form {
         } catch (TaskCanceledException) { return name + " — время ожидания истекло"; }
           catch (HttpRequestException) { return name + " — ошибка соединения"; }
     }
-    SteamDns() {
-        Text="Steam и Discord"; ClientSize=new Size(604,650); AutoScroll=true;
+    internal ServicesWindow() {
+        Text="DNS и доступ к сервисам"; ClientSize=new Size(604,550); AutoScroll=true;
         Font=new Font("Segoe UI",10); StartPosition=FormStartPosition.CenterScreen;
         BackColor=Color.FromArgb(24,22,27); ForeColor=Color.WhiteSmoke;
         Controls.Add(new Panel { Left=0,Top=0,Width=604,Height=4,BackColor=Color.FromArgb(239,76,91) });
-        Controls.Add(new Label { Text="Настройки подключения", Left=20,Top=17,AutoSize=true,Font=new Font("Segoe UI",19,FontStyle.Bold) });
+        Controls.Add(new Label { Text=Text, Left=20,Top=17,AutoSize=true,Font=new Font("Segoe UI",19,FontStyle.Bold) });
         FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
         var store=new RulePanel("Магазин Steam", "store.steampowered.com  →  8.8.8.8", "rule.ps1", 66);
         var community=new RulePanel("Сообщество и торговая площадка", "steamcommunity.com  →  118.68.80.196", "community.ps1", 167);
         var discord=new RulePanel("Discord","Сайт, шлюз и медиа  →  8.8.8.8","rule.ps1",268);
         Controls.Add(discord);
-        var flow=new RulePanel("Профиль Flowseal","Управление выбранным профилем zapret","flowseal.ps1",369);
-        Controls.Add(flow);
         Controls.Add(store); Controls.Add(community);
-        var check=new Button { Text="Проверить", Left=22, Top=476, Width=160, Height=40, Enabled=false, FlatStyle=FlatStyle.Flat, BackColor=Color.FromArgb(167,42,59), ForeColor=Color.White };
+        var check=new Button { Text="Проверить", Left=22, Top=377, Width=160, Height=40, Enabled=false, FlatStyle=FlatStyle.Flat, BackColor=Color.FromArgb(167,42,59), ForeColor=Color.White };
         check.FlatAppearance.BorderSize=0;
-        var results=new Label { Left=22, Top=528, Width=560, Height=112,ForeColor=Color.Gainsboro };
+        var results=new Label { Left=22, Top=429, Width=560, Height=112,ForeColor=Color.Gainsboro };
         Controls.Add(check); Controls.Add(results);
-        Shown+=async delegate { await Task.WhenAll(flow.UpdateRule("read"),store.UpdateRule("read"),community.UpdateRule("read"),discord.UpdateRule("read")); check.Enabled=true; };
+        Shown+=async delegate { await Task.WhenAll(store.UpdateRule("read"),community.UpdateRule("read"),discord.UpdateRule("read")); check.Enabled=true; };
         check.Click+=async delegate {
-            if (flow.Busy || store.Busy || community.Busy || discord.Busy) { results.Text="Дождись завершения переключения."; return; }
-            check.Enabled=false; flow.Enabled=false; store.Enabled=false; community.Enabled=false; discord.Enabled=false;
+            if (store.Busy || community.Busy || discord.Busy) { results.Text="Дождись завершения переключения."; return; }
+            check.Enabled=false; store.Enabled=false; community.Enabled=false; discord.Enabled=false;
             results.Text="Проверяю соединение…";
             try {
                 var pages=Task.WhenAll(CheckPage("Магазин","https://store.steampowered.com/"),
                     CheckPage("Сообщество","https://steamcommunity.com/discussions/"),
                     CheckPage("Площадка","https://steamcommunity.com/market/"),
                     CheckPage("Discord API","https://discord.com/api/v10/gateway"));
-                await Task.WhenAll(flow.UpdateRule("read"),store.UpdateRule("read"),community.UpdateRule("read"),discord.UpdateRule("read"),pages);
+                await Task.WhenAll(store.UpdateRule("read"),community.UpdateRule("read"),discord.UpdateRule("read"),pages);
                 results.Text=string.Join(Environment.NewLine,await pages);
-            } finally { flow.Enabled=true; store.Enabled=true; community.Enabled=true; discord.Enabled=true; check.Enabled=true; }
+            } finally { store.Enabled=true; community.Enabled=true; discord.Enabled=true; check.Enabled=true; }
         };
     }
-    [STAThread] static void Main() { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; Application.EnableVisualStyles(); Application.Run(new SteamDns()); }
+}
+class SteamDns : Form {
+    SteamDns() {
+        Text="Управление подключением"; ClientSize=new Size(604,292);
+        Font=new Font("Segoe UI",10); StartPosition=FormStartPosition.CenterScreen;
+        FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
+        BackColor=Color.FromArgb(24,22,27); ForeColor=Color.WhiteSmoke;
+        Controls.Add(new Panel {Width=604,Height=4,BackColor=Color.FromArgb(239,76,91)});
+        Controls.Add(new Label {Text="Подключение",Left=20,Top=16,AutoSize=true,Font=new Font("Segoe UI",19,FontStyle.Bold)});
+        var flow=new RulePanel("Профиль Flowseal","Автопроверка Discord и YouTube","flowseal.ps1",64);
+        var services=new Button {Text="Discord и Steam · DNS и доступ к сервисам",Left=22,Top=230,Width=560,Height=40,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(86,42,55)};
+        Controls.Add(flow); Controls.Add(services);
+        services.Click+=delegate { using(var f=new ServicesWindow()) f.ShowDialog(this); };
+        Shown+=async delegate { await flow.UpdateRule("read"); };
+        FormClosing+=delegate(object sender,FormClosingEventArgs e){ if(flow.Busy && e.CloseReason==CloseReason.UserClosing) e.Cancel=true; };
+    }
+    [STAThread] static void Main() {
+        bool first;
+        using(var mutex=new System.Threading.Mutex(true,@"Local\SteamDiscordConnectUI",out first)) {
+            if(!first) { MessageBox.Show("Приложение уже открыто."); return; }
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            Application.EnableVisualStyles(); Application.Run(new SteamDns());
+        }
+    }
 }
